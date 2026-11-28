@@ -118,6 +118,8 @@ public class MpCampaignMod extends Mod{
 
     @Override
     public void init(){
+        //multiplayer research is part of this mod now (the /anyresearch server half is mp-sectors)
+        ResearchPatcher.install();
         Events.on(ClientLoadEvent.class, e -> {
             installDialog();
             installMenuButton();

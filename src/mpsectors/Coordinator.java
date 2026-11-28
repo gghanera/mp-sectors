@@ -3364,8 +3364,8 @@ public class Coordinator{
     }
 
     /**
-     * The coordinator only loads mp-sectors and mp-campaign; any-research is client-side and
-     * lives in client-mods/ or a source build folder. Look there before giving up.
+     * The coordinator only loads mp-sectors and mp-campaign; the client jar may also sit in a
+     * source build folder. Look there before giving up.
      */
     private Fi clientMod(String name){
         if(modsDir != null){
@@ -3374,7 +3374,7 @@ public class Coordinator{
         }
 
         Fi root = campaign.parent();
-        for(String dir : new String[]{"client-mods", "mods", "client/build", "any-research/build"}){
+        for(String dir : new String[]{"client-mods", "mods", "client/build"}){
             Fi file = root.child(dir).child(name);
             if(file.exists()) return file;
         }
@@ -3384,13 +3384,13 @@ public class Coordinator{
     private String modsJson(HttpExchange ex){
         StringBuilder json = new StringBuilder("{\"ok\":true,\"files\":[");
         boolean first = true;
-        for(String name : new String[]{"mp-campaign.jar", "any-research.jar"}){
+        for(String name : new String[]{"mp-campaign.jar"}){
             Fi file = clientMod(name);
             if(file == null) continue;
 
             if(!first) json.append(',');
             first = false;
-            String version = name.startsWith("mp-campaign") ? modVersion("mp-campaign") : modVersion("any-research");
+            String version = modVersion("mp-campaign");
             json.append("{\"name\":\"").append(esc(name)).append("\",")
                 .append("\"size\":").append(file.length()).append(',')
                 .append("\"version\":\"").append(esc(version)).append("\"}");
@@ -3402,7 +3402,7 @@ public class Coordinator{
         Fi source = null;
         try{
             String name = query(ex, "file");
-            if(name != null && (name.equals("mp-campaign.jar") || name.equals("any-research.jar"))){
+            if(name != null && name.equals("mp-campaign.jar")){
                 source = clientMod(name);
             }
 

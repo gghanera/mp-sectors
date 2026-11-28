@@ -18,7 +18,7 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $ReleaseApi = "https://api.github.com/repos/gghanera/mp-sectors/releases/latest"
-$FallbackZip = "https://github.com/gghanera/mp-sectors/releases/download/v2.5.8/MP-Sectors-2.5.8.zip"
+$FallbackZip = "https://github.com/gghanera/mp-sectors/releases/download/v2.6.0/MP-Sectors-2.6.0.zip"
 
 function Write-Step($text){
     Write-Host ""
@@ -264,21 +264,14 @@ Write-Host "  Архив: $PackageZip"
 Expand-Zip $PackageZip $InstallDir
 Write-Host "  Файлы сервера распакованы." -ForegroundColor Green
 
-# 2. client mods next to the installer
-Write-Step "2/5 Клиентские моды"
+# 2. client mod next to the installer
+Write-Step "2/5 Клиентский мод"
 $clientJar = Join-Path $InstallDir "mods\mp-campaign.jar"
-$researchJar = Join-Path $InstallDir "client-mods\any-research.jar"
 if(Test-Path $clientJar){
     Copy-Item $clientJar (Join-Path $ActivationDir "mp-campaign.jar") -Force
     Write-Host "  mp-campaign.jar -> $ActivationDir" -ForegroundColor Green
 }else{
     Write-Host "  mp-campaign.jar не найден в архиве." -ForegroundColor Yellow
-}
-if(Test-Path $researchJar){
-    Copy-Item $researchJar (Join-Path $ActivationDir "any-research.jar") -Force
-    Write-Host "  any-research.jar -> $ActivationDir" -ForegroundColor Green
-}else{
-    Write-Host "  any-research.jar не найден в архиве." -ForegroundColor Yellow
 }
 
 # 3. Java
@@ -332,8 +325,7 @@ Write-Host "==============================================" -ForegroundColor Gre
 Write-Host "  Готово" -ForegroundColor Green
 Write-Host "==============================================" -ForegroundColor Green
 Write-Host "Сервер:          $InstallDir"
-Write-Host "Клиентские моды: $ActivationDir\mp-campaign.jar"
-Write-Host "                 $ActivationDir\any-research.jar"
+Write-Host "Клиентский мод:  $ActivationDir\mp-campaign.jar"
 Write-Host "Кампания:        $campaign  (новая создастся при первом запуске)"
 Write-Host "Снимки:          $SnapshotDir"
 Write-Host ""
@@ -348,5 +340,5 @@ Write-Host ""
 Write-Host "Игроки подключаются к IP_ЭТОГО_ПК:6567."
 Write-Host "Модератор новой кампании: $env:USERNAME" -ForegroundColor Yellow
 Write-Host "  (если ник в игре другой, впиши его в campaign\moderators.json)"
-Write-Host "Клиентские моды раздай игрокам (mp-campaign.jar и any-research.jar)."
+Write-Host "Клиентский мод раздай игрокам (mp-campaign.jar)."
 Write-Host ""

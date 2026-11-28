@@ -12,8 +12,8 @@ This repository contains everything needed to build and run the setup:
 | Component | Path | What it is |
 |---|---|---|
 | **mp-sectors** | `src/`, `mod.hjson` | Server mod: coordinator, sector instances, snapshots, research sync, chat relay |
-| **mp-campaign** | `client/` | Client mod: sector map, landing, snapshots, Time Control, cross-sector chat |
-| **any-research** | `any-research/` | Client/server bridge that lets every player research on a dedicated server |
+| **mp-campaign** | `client/` | Client mod: sector map, landing, snapshots, Time Control, cross-sector chat, multiplayer research |
+| **any-research** | `any-research/` | Standalone research bridge for servers **without** mp-sectors (not shipped with the campaign; its research client is built into `mp-campaign`) |
 | **Coordinator / launcher** | `mp-sectors.ps1`, `client/src/.../ServerProcess.java` | Starts the home sector and spawns sector servers on demand |
 | **Docs** | `docs/` | Full Russian description and changelog |
 
@@ -72,13 +72,13 @@ Stop it with:
 
 Every player copies into `%APPDATA%\Mindustry\mods` (Steam: `...\saves\mods`):
 
-- `mods\mp-campaign.jar` — sector map, landing, snapshots, chat;
-- `client-mods\any-research.jar` — research on a dedicated server.
+- `mp-campaign.jar` — sector map, landing, snapshots, chat **and multiplayer research**.
 
 Then restart Mindustry and join `IP:6567`.
 
-> `any-research.jar` is **client-side only**. Do not put it into the server mods folder,
-> otherwise its command is registered twice.
+> The old `any-research.jar` is no longer needed: research is part of `mp-campaign` since 2.6.0.
+> Remove it from the mods folder (and from `<server>/config/mods` if you copied it there) — the
+> mod logs a warning and skips its own research patch while the standalone jar is present.
 
 ### 3. In-game launcher (optional)
 
@@ -94,7 +94,7 @@ Download **`Install-MP-Sectors.cmd`** from the repository root (or the release a
 run it on the server PC. It:
 
 - downloads the latest release and installs the server into `.\MP-Sectors`;
-- puts `mp-campaign.jar` and `any-research.jar` next to itself for the players;
+- puts `mp-campaign.jar` next to itself for the players;
 - checks/installs Java 17+ and PowerShell 7 if needed;
 - creates `start-server.cmd`, `stop-server.cmd`, firewall rules and a desktop shortcut.
 
@@ -224,8 +224,8 @@ The HTTP API still has no token, so the panel is meant for a trusted network
 
 ### Other campaign features
 
-- **Research sync**: `any-research` lets any player research on a dedicated server; unlocks
-  are merged into `campaign/unlocks.json` and applied live in all running sectors.
+- **Research sync**: multiplayer research is built into `mp-campaign` (client) and `mp-sectors`
+  (server); unlocks are merged into `campaign/unlocks.json` and applied live in all running sectors.
 - **Launch pads**: “Направить пусковые площадки” points every pad on the planet at the
   selected sector; running instances pick the change up in ~2 seconds.
 - **Time Control** (`sk7725timecontrol`) is mirrored onto the server: the speed slider
@@ -249,7 +249,7 @@ The HTTP API still has no token, so the panel is meant for a trusted network
   «Переключить» archives the current company and loads the selected one. Archives live in
   `companies\<name>`; the active one stays in `campaign/`.
 - **Mod distribution**: the map's «Моды» button downloads the coordinator's current
-  `mp-campaign.jar` and `any-research.jar`. If the running game locks the jar, it is saved to
+  `mp-campaign.jar`. If the running game locks the jar, it is saved to
   `%APPDATA%\Mindustry\mp-campaign-updates` with instructions to replace it manually.
 - **API**: `/mods`, `/download?file=...`; `/status` adds `company`, `companies` and bans as
   objects (`name`, `reason`, `by`, `created`, `expires`).
@@ -310,6 +310,12 @@ The HTTP API still has no token, so the panel is meant for a trusted network
   with **no research** — `unlocks.json` is written as `[]` and the coordinator relocks the
   in-memory content, so the tech tree is passed again from the start; the archived company keeps
   its own research and gets it back when switched to.
+- **2.6.0 — one client mod** (server 0.7.9, client 2.6.0): the client half of Research is merged
+  into `mp-campaign`; players install one mandatory mod and delete the old `any-research.jar`
+  (the mod warns and skips its own patch while it is present). The server half stays in
+  `mp-sectors`; `/mods` and the installer now ship only `mp-campaign.jar`. The `any-research`
+  project remains as a standalone mod for servers without mp-sectors and is not part of the
+  campaign package.
 - **2.5.2** (server 0.7.2, client unchanged 2.5.1): a new company always starts at the planet's
   starting sector (Ground Zero on Serpulo) with all sector saves reset; the home can be attacked
   and has enemy waves; losing the home resets it to the starting sector; `home.json` is honoured
@@ -428,7 +434,7 @@ Back up `campaign/` — it is the whole campaign.
 | `/who` | Who is in which sector |
 | `/ban <name> [hours] [reason...]`, `/unban <name>`, `/bans` | Campaign-wide bans with an optional duration and reason (moderators) |
 | `/abandon` | Abandon sector (moderators) |
-| `/anyresearch ...` | Client half of Any Research |
+| `/anyresearch ...` | Internal: sent by `mp-campaign`, handled by the server ("Any Research") |
 
 **Server console**
 
@@ -451,23 +457,22 @@ Back up `campaign/` — it is the whole campaign.
 .\fetch.ps1
 .\build.ps1                  # build\mp-sectors.jar
 
-# client mod (needs the desktop jar)
+# client mod (needs the desktop jar); includes multiplayer research
 .\fetch.ps1 -Client          # client\libs\Mindustry.jar
 cd client
 .\build.ps1                  # client\build\mp-campaign.jar
-
-# any-research (client-side)
-cd ..\any-research
-.\build.ps1 -GameJar ..\client\libs\Mindustry.jar
-                             # any-research\build\any-research.jar
 ```
+
+The `any-research` folder still builds a standalone mod for servers **without** mp-sectors
+(`cd any-research; .\build.ps1 -GameJar ..\client\libs\Mindustry.jar`); it is not part of the
+campaign package — campaign players install only `mp-campaign.jar`.
 
 The build scripts use `javac --release 17` and `jar` from the JDK.
 
 Create a player-facing zip (mods + scripts + docs):
 
 ```powershell
-.\package.ps1 -Version 2.5.8     # dist\MP-Sectors-2.5.8.zip
+.\package.ps1 -Version 2.6.0     # dist\MP-Sectors-2.6.0.zip
 ```
 
 Smoke-test the moderator admin endpoint (starts a throwaway coordinator on a temp copy of

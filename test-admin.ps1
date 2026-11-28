@@ -4,6 +4,7 @@
 param(
     [string]$ServerJar = (Join-Path $PSScriptRoot 'libs\server-release.jar'),
     [string]$ModJar = (Join-Path $PSScriptRoot 'build\mp-sectors.jar'),
+    [string]$ClientJar = (Join-Path $PSScriptRoot 'client\build\mp-campaign.jar'),
     [string]$Campaign = (Join-Path $PSScriptRoot 'campaign'),
     [string]$Java = 'java',
     [int]$HttpPort = 8199,
@@ -30,6 +31,8 @@ try{
     New-Item -ItemType Directory -Force (Join-Path $coordinator 'config\mods') | Out-Null
     Copy-Item $Campaign (Join-Path $root 'campaign') -Recurse -Force
     Copy-Item $ModJar (Join-Path $coordinator 'config\mods\mp-sectors.jar') -Force
+    if(-not (Test-Path $ClientJar)){ Fail "client mod not built: $ClientJar" }
+    Copy-Item $ClientJar (Join-Path $coordinator 'config\mods\mp-campaign.jar') -Force
 
     #the dev campaign may have extra moderators; make the last-moderator check deterministic
     Set-Content (Join-Path $root 'campaign\moderators.json') '["GGhanera"]' -NoNewline -Encoding utf8
@@ -65,6 +68,14 @@ try{
     }
     if($status -eq $null -or -not $status.home){ Fail 'coordinator did not become ready' }
     if($null -eq $status.homePlayers){ Fail '/status has no homePlayers field' }
+
+    #a campaign ships one client mod; the old split install must not come back
+    $mods = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$HttpPort/mods" -TimeoutSec 10).Content | ConvertFrom-Json
+    $modNames = @($mods.files | ForEach-Object { $_.name })
+    if($modNames.Count -ne 1 -or $modNames[0] -ne 'mp-campaign.jar'){ Fail ('/mods files: ' + ($modNames -join ',')) }
+    if([string]::IsNullOrWhiteSpace($mods.campaignVersion)){ Fail '/mods has no campaignVersion' }
+    $missing = Invoke-WebRequest -UseBasicParsing -SkipHttpErrorCheck "http://127.0.0.1:$HttpPort/download?file=any-research.jar" -TimeoutSec 10
+    if($missing.StatusCode -ne 404){ Fail "/download served any-research.jar ($($missing.StatusCode))" }
 
     $denied = Admin '{"player":"not-a-moderator","action":"pause","value":"true"}'
     if($denied.ok){ Fail 'a non-moderator was allowed to pause the campaign' }

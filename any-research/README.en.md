@@ -9,10 +9,14 @@ researched, and the cost is deducted from the campaign stockpile.
 
 ## Installation
 
+Standalone mod for servers **without** MP-Sectors. In the campaign it is no longer needed:
+the research client half is built into `mp-campaign` (since 2.6.0) and the server half into
+`mp-sectors`. If the old jar is still next to `mp-campaign`, the campaign mod logs a warning
+and skips its own research patch.
+
 - **Client:** `%APPDATA%\Mindustry\mods\any-research.jar` (Steam: `...\saves\mods`).
 - **Standalone dedicated server:** `<server folder>/config/mods/any-research.jar`.
-- **In MP-Sectors:** do **not** install it on the server — the server half is already built
-  into `mp-sectors` (otherwise the command is registered twice). The client jar is enough.
+- **In MP-Sectors:** not needed (see above).
 
 ## Usage
 
