@@ -266,6 +266,19 @@ public class SectorRunner{
                 });
             }
 
+            //the start sector keeps the tutorial's waveTimer=false and 2-hour default spacing:
+            //without this the HUD shows "Ожидание..." instead of a countdown and the next wave
+            //never comes. The generation path has no save to repair, so this runs for both.
+            if(sector != null && sector.id == sector.planet.startSector && Vars.state.rules != null){
+                Vars.state.rules.waveTimer = true;
+                if(Vars.state.rules.waveSpacing <= 0f || Vars.state.rules.waveSpacing > 1800f){
+                    Vars.state.rules.waveSpacing = 180f;
+                }
+                if(Vars.state.wavetime <= 0f || Vars.state.wavetime > Vars.state.rules.waveSpacing){
+                    Vars.state.wavetime = Vars.state.rules.waveSpacing;
+                }
+            }
+
             refreshImportRates();
             applyUnlocks();
             loaded = true;

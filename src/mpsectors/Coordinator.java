@@ -2287,14 +2287,18 @@ public class Coordinator{
 
         //0 is replaced with 30 by SectorInfo.write() on the next save; use a wave nobody reaches
         final int endlessWave = 9999;
+        //the tutorial map leaves waveTimer=false and the default 2-hour spacing, so its HUD only
+        //shows "Ожидание..." and the timer never counts down; the endless lobby needs real waves
+        final float spacing = 180f;
         if(Vars.state.rules != null){
             Vars.state.rules.waves = true;
             Vars.state.rules.winWave = endlessWave;
+            Vars.state.rules.waveTimer = true;
+            Vars.state.rules.waveSpacing = spacing;
         }
-        if(Vars.state != null){
-            //the tutorial save may have stopped its wave timer at the capture wave; give a
-            //fresh group a minute to look around instead of spawning the next wave instantly
-            Vars.state.wavetime = 60f;
+        if(Vars.state != null && Vars.state.rules != null){
+            //a fresh group gets a full wave cycle to look around instead of an instant wave
+            Vars.state.wavetime = spacing;
         }
 
         if(sector.info == null || (sector.info.waves && sector.info.winWave == endlessWave)) return;

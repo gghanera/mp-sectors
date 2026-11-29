@@ -316,6 +316,10 @@ The HTTP API still has no token, so the panel is meant for a trusted network
   `mp-sectors`; `/mods` and the installer now ship only `mp-campaign.jar`. The `any-research`
   project remains as a standalone mod for servers without mp-sectors and is not part of the
   campaign package.
+- **2.6.1** (server 0.7.10, client 2.6.1): the endless start/home sector now gets a real wave
+  timer — `waveTimer=true` with a 3-minute spacing instead of the tutorial's `waveTimer=false`
+  and 2-hour default — so the HUD shows the countdown ("Волна через N") instead of "Ожидание..."
+  and waves arrive on schedule. The `winWave=9999` display is the endless cap, not a wave count.
 - **2.5.2** (server 0.7.2, client unchanged 2.5.1): a new company always starts at the planet's
   starting sector (Ground Zero on Serpulo) with all sector saves reset; the home can be attacked
   and has enemy waves; losing the home resets it to the starting sector; `home.json` is honoured
@@ -472,7 +476,7 @@ The build scripts use `javac --release 17` and `jar` from the JDK.
 Create a player-facing zip (mods + scripts + docs):
 
 ```powershell
-.\package.ps1 -Version 2.6.0     # dist\MP-Sectors-2.6.0.zip
+.\package.ps1 -Version 2.6.1     # dist\MP-Sectors-2.6.1.zip
 ```
 
 Smoke-test the moderator admin endpoint (starts a throwaway coordinator on a temp copy of

@@ -1,13 +1,12 @@
 # Launch-cost check: two simultaneous landings must charge the live core exactly once.
-# Starts a throwaway copy of an existing campaign, pauses it (no production), fires two
-# /land requests at the same moment and reads the campaign info written by the autosave.
-# The loadout is a one-tile core-shard schematic (copper:1000 lead:800).
-# Run: .\test-land.ps1 [-Campaign <campaign folder>]
+# Starts a throwaway coordinator on a fresh campaign, sets the home core to exactly one
+# core-shard cost (copper 1000 / lead 800) through the server console, fires two /land
+# requests at the same moment and reads the campaign info written by the autosave.
+# Run: .\test-land.ps1
 param(
     [string]$ServerJar = (Join-Path $PSScriptRoot 'libs\server-release.jar'),
     [string]$ModJar = (Join-Path $PSScriptRoot 'build\mp-sectors.jar'),
     [string]$Java = 'java',
-    [string]$Campaign = "$env:USERPROFILE\Desktop\MP-Sectors\campaign",
     [string]$Moderator = 'LandHost',
     [int]$HttpPort = 8198,
     [int]$GamePort = 6698,
@@ -21,7 +20,7 @@ $loadout = 'bXNjaAF4nGNgZGBkYmDLSUxKzSlmYIqOZeBKzs8rSc0r8U0sYGCqrmUECRSl6hZnJBal
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ('mp-sectors-land-test-' + [guid]::NewGuid().ToString('N'))
 $coordinator = Join-Path $root 'coordinator'
-$copy = Join-Path $root 'campaign'
+$campaign = Join-Path $root 'campaign'
 $proc = $null
 
 function Fail($message){
@@ -32,7 +31,9 @@ function Fail($message){
 function Stop-Coordinator($process){
     if($process -eq $null -or $process.HasExited) { return }
     Set-Content (Join-Path $coordinator 'stop.flag') 'stop' -NoNewline -Encoding ascii
-    if(-not $process.WaitForExit(60000)) { $process.Kill() }
+    if(-not $process.WaitForExit(60000)){
+        & taskkill /PID $process.Id /T /F 2>$null | Out-Null
+    }
     Start-Sleep -Seconds 2
 }
 
@@ -49,23 +50,14 @@ function Read-Items($file){
 }
 
 try{
-    if(-not (Test-Path (Join-Path $Campaign 'home.json'))){
-        Write-Host "SKIP: campaign not found at $Campaign" -ForegroundColor Yellow
-        exit 0
-    }
-
-    $homeKey = [regex]::Match((Get-Content (Join-Path $Campaign 'home.json') -Raw), '[a-z]+-\d+').Value
-    if($homeKey -notmatch '^([a-z]+)-(\d+)$'){ Fail 'could not read the home sector' }
-    $planet = $Matches[1]
-    $id = [int]$Matches[2]
-
     New-Item -ItemType Directory -Force (Join-Path $coordinator 'config\mods') | Out-Null
-    Copy-Item $Campaign $copy -Recurse -Force
-    Set-Content (Join-Path $copy 'paused.flag') 'paused' -NoNewline -Encoding ascii
+    New-Item -ItemType Directory -Force $campaign | Out-Null
+    #paused: no drills or production, so the core only changes when a launch is charged
+    Set-Content (Join-Path $campaign 'paused.flag') 'paused' -NoNewline -Encoding ascii
     Copy-Item $ModJar (Join-Path $coordinator 'config\mods\mp-sectors.jar') -Force
 
     $cfg = @{
-        campaign = $copy.Replace('\', '/')
+        campaign = $campaign.Replace('\', '/')
         httpPort = $HttpPort
         gamePort = $GamePort
         maxSectors = 3
@@ -76,17 +68,27 @@ try{
         instanceBasePort = $InstanceBasePort
         memoryMb = 512
         updateCheck = $false
-        planet = $planet
+        planet = 'serpulo'
         moderator = $Moderator
         serverJar = $ServerJar.Replace('\', '/')
         javaPath = $Java
     } | ConvertTo-Json
     Set-Content (Join-Path $coordinator 'config\mp-coordinator.json') $cfg -Encoding utf8
 
-    $log = Join-Path $coordinator 'out.log'
-    $proc = Start-Process -FilePath $Java -ArgumentList @('-Xmx512m', '-jar', $ServerJar) `
-        -WorkingDirectory $coordinator -RedirectStandardOutput $log `
-        -RedirectStandardError (Join-Path $coordinator 'err.log') -PassThru -WindowStyle Hidden
+    #streams go through cmd so the process can also read server-console commands from stdin
+    $out = Join-Path $coordinator 'out.log'
+    $err = Join-Path $coordinator 'err.log'
+    $cmd = '/c ""' + $Java + '" -Xmx512m -jar "' + $ServerJar + '" > "' + $out + '" 2> "' + $err + '""'
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = 'cmd.exe'
+    $psi.Arguments = $cmd
+    $psi.WorkingDirectory = $coordinator
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.CreateNoWindow = $true
+    $proc = [Diagnostics.Process]::new()
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
 
     $status = $null
     for($i = 0; $i -lt $TimeoutSeconds; $i++){
@@ -99,18 +101,21 @@ try{
         }
     }
     if($status -eq $null){ Fail 'coordinator did not start' }
-    if($status.home -ne $homeKey){ Fail ("home is '$($status.home)', expected '$homeKey'") }
+    $homeKey = $status.home
+    if($homeKey -notmatch '^([a-z]+)-(\d+)$'){ Fail "unexpected home '$homeKey'" }
+    $planet = $Matches[1]
+    $id = [int]$Matches[2]
 
-    # let two autosaves write the live core into info (paused: no production drift)
-    Start-Sleep -Seconds 8
-    $infoFile = Join-Path $copy "info\$homeKey.json"
+    #pin the live core to exactly one launch cost, then let two autosaves publish it
+    $proc.StandardInput.WriteLine('js var c = Vars.state.rules.defaultTeam.core(); c.items.clear(); c.items.add(Items.copper, 1000); c.items.add(Items.lead, 800);')
+    $proc.StandardInput.Flush()
+    Start-Sleep -Seconds 10
+
+    $infoFile = Join-Path $campaign "info\$homeKey.json"
+    if(-not (Test-Path $infoFile)){ Fail "no campaign info written: $infoFile (js command did not run?)" }
     $before = Read-Items $infoFile
-
-    # the scenario needs a core that can pay once but not twice, otherwise the result is ambiguous
-    $payOnce = $before['copper'] -ge 1000 -and $before['lead'] -ge 800
-    $blocksSecond = $before['lead'] -lt 1600 -or $before['copper'] -lt 2000
-    if(-not $payOnce -or -not $blocksSecond){
-        Fail "core cannot discriminate: copper=$($before['copper']) lead=$($before['lead'])"
+    if($before['copper'] -ne 1000 -or $before['lead'] -ne 800){
+        Fail "core setup failed: copper=$($before['copper']) lead=$($before['lead'])"
     }
 
     $body = @{
@@ -138,7 +143,7 @@ try{
     Write-Host ("responses: " + ($responses -join ' | ')) -ForegroundColor DarkGray
     if($okCount -ne 1){ Fail "expected exactly one charged landing, got $okCount" }
 
-    Start-Sleep -Seconds 8
+    Start-Sleep -Seconds 10
     $after = Read-Items $infoFile
 
     $copper = $before['copper'] - $after['copper']
