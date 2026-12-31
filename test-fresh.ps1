@@ -46,7 +46,7 @@ function Wait-Status($process){
 function Stop-Coordinator($process){
     if($process -eq $null -or $process.HasExited) { return }
     Set-Content (Join-Path $coordinator 'stop.flag') 'stop' -NoNewline -Encoding ascii
-    if(-not $process.WaitForExit(30000)) { $process.Kill() }
+    if(-not $process.WaitForExit(30000)) { & taskkill /PID $process.Id /T /F 2>$null | Out-Null }
     Start-Sleep -Seconds 2
 }
 

@@ -2,7 +2,6 @@ package mpsectors;
 
 import arc.files.Fi;
 import arc.util.Log;
-import mindustry.io.JsonIO;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -48,7 +47,7 @@ public final class Moderators{
 
         if(file != null && file.exists()){
             try{
-                String[] read = JsonIO.read(String[].class, file.readString());
+                String[] read = SafeJson.read(String[].class, file.readString());
                 if(read != null){
                     for(String name : read){
                         if(name != null && !name.isBlank() && !contains(name)) names.add(name.trim());

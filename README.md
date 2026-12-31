@@ -316,6 +316,16 @@ The HTTP API still has no token, so the panel is meant for a trusted network
   `mp-sectors`; `/mods` and the installer now ship only `mp-campaign.jar`. The `any-research`
   project remains as a standalone mod for servers without mp-sectors and is not part of the
   campaign package.
+- **2.6.2 — full campaign pass** (server 0.7.11, client 2.6.2): raw resources (`lead`, `coal`,
+  `graphite`, `silicon`, `titanium`, `thorium`, `beryllium`, `tungsten`, `oxide`, `carbide` and the
+  liquids) now persist as tech-tree unlocks: the dedicated server scans the live core like vanilla
+  `Control.update`, and `UnlockEvent` no longer drops items/liquids, so producing them opens their
+  zero-cost "produce X" nodes and survives restarts. A won sector now handles
+  `SectorCaptureEvent`: a captured instance saves, marks the sector and stops at once instead of
+  holding a `maxSectors` slot for the idle timeout, and a captured home reloads too. Campaign JSON
+  is serialized through one lock (Mindustry's shared `JsonIO` is not thread-safe), and atomic file
+  replaces retry on Windows sharing violations. `test-campaign.ps1` plays every story sector and the
+  whole tech tree of Serpulo and Erekir; `test-admin.ps1` also works without an existing campaign.
 - **2.6.1** (server 0.7.10, client 2.6.1): the endless start/home sector now gets a real wave
   timer — `waveTimer=true` with a 3-minute spacing instead of the tutorial's `waveTimer=false`
   and 2-hour default — so the HUD shows the countdown ("Волна через N") instead of "Ожидание..."
@@ -476,22 +486,36 @@ The build scripts use `javac --release 17` and `jar` from the JDK.
 Create a player-facing zip (mods + scripts + docs):
 
 ```powershell
-.\package.ps1 -Version 2.6.1     # dist\MP-Sectors-2.6.1.zip
+.\package.ps1 -Version 2.6.2     # dist\MP-Sectors-2.6.2.zip
 ```
 
 Smoke-test the moderator admin endpoint (starts a throwaway coordinator on a temp copy of
-the campaign):
+the campaign, or on a fresh campaign when `campaign\` does not exist):
 
 ```powershell
 .\test-admin.ps1
 ```
 
 Check that an empty install starts by itself (starts a throwaway coordinator with no campaign
-twice: the first run generates Ground Zero, the second must load it):
+twice: the first run generates Ground Zero / Onset, the second must load it):
 
 ```powershell
 .\test-fresh.ps1
 .\test-fresh.ps1 -Planet erekir
+```
+
+Play through the whole campaign (every story sector and the full tech tree of both planets;
+takes about 5–6 minutes, or pass `-Planet serpulo` / `-Planet erekir` for one):
+
+```powershell
+.\test-campaign.ps1
+```
+
+Check that a won sector instance is handled by `SectorCaptureEvent` (saved, marked captured and
+stopped at once with `exit.reason=gameover`):
+
+```powershell
+.\test-instance-capture.ps1
 ```
 
 ---

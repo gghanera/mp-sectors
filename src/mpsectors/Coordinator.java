@@ -19,7 +19,6 @@ import mindustry.game.SectorInfo;
 import mindustry.gen.Call;
 import mindustry.gen.Groups;
 import mindustry.gen.Player;
-import mindustry.io.JsonIO;
 import mindustry.net.Packets.KickReason;
 import mindustry.type.Item;
 import mindustry.type.ItemSeq;
@@ -302,12 +301,12 @@ public class Coordinator{
             importInfo();
             verifyCampaign();
 
-            home = new SectorRunner(config.campaign, homeSector);
+            home = new SectorRunner(config.campaign, homeSector, true);
             if(!home.load()){
                 //a home whose core is gone (lost, or a save made with content mods that are not loaded)
                 //is generated again; load() already marked it unowned
                 Log.warn("[mp-sectors] coordinator: home sector @ has no base, regenerating it", homeSector);
-                home = new SectorRunner(config.campaign, homeSector);
+                home = new SectorRunner(config.campaign, homeSector, true);
                 if(!home.load()){
                     Log.err("[mp-sectors] coordinator: could not load home sector @", homeSector);
                     return;
@@ -384,7 +383,10 @@ public class Coordinator{
         instances.setHomePlayers(homePlayers);
 
         instances.tick();
-        if(!restoring && home != null && home.loaded) home.checkCapture();
+        if(!restoring && home != null && home.loaded){
+            home.checkCapture();
+            home.unlockCoreItems();
+        }
 
         long now = System.currentTimeMillis();
         if(!restoring && now - lastRunningWrite >= 2000L){
@@ -558,7 +560,7 @@ public class Coordinator{
 
     private String snapshotJson(HttpExchange ex) throws IOException{
         if(!tokenOk(ex)) return tokenError();
-        LandRequest req = JsonIO.read(LandRequest.class, body(ex));
+        LandRequest req = SafeJson.read(LandRequest.class, body(ex));
 
         if(req == null || !Moderators.isModerator(req.player)){
             return "{\"ok\":false,\"error\":\"Снимки кампании доступны только модераторам.\"}";
@@ -596,7 +598,7 @@ public class Coordinator{
 
     private String snapshotSectorsJson(HttpExchange ex) throws IOException{
         if(!tokenOk(ex)) return tokenError();
-        RestoreRequest req = JsonIO.read(RestoreRequest.class, body(ex));
+        RestoreRequest req = SafeJson.read(RestoreRequest.class, body(ex));
         if(req == null || req.name == null || !Moderators.isModerator(req.player)){
             return "{\"ok\":false,\"error\":\"Недостаточно прав.\"}";
         }
@@ -623,7 +625,7 @@ public class Coordinator{
 
     private String snapshotCommentJson(HttpExchange ex) throws IOException{
         if(!tokenOk(ex)) return tokenError();
-        RestoreRequest req = JsonIO.read(RestoreRequest.class, body(ex));
+        RestoreRequest req = SafeJson.read(RestoreRequest.class, body(ex));
         if(req == null || req.name == null || !Moderators.isModerator(req.player)){
             return "{\"ok\":false,\"error\":\"Недостаточно прав.\"}";
         }
@@ -650,7 +652,7 @@ public class Coordinator{
     /** Restores one sector from a snapshot; the home sector still needs the full restore. */
     private String restoreSectorJson(HttpExchange ex) throws IOException{
         if(!tokenOk(ex)) return tokenError();
-        RestoreRequest req = JsonIO.read(RestoreRequest.class, body(ex));
+        RestoreRequest req = SafeJson.read(RestoreRequest.class, body(ex));
         if(req == null || req.name == null || req.sector == null || !Moderators.isModerator(req.player)){
             return "{\"ok\":false,\"error\":\"Недостаточно прав.\"}";
         }
@@ -702,7 +704,7 @@ public class Coordinator{
 
     private String restoreJson(HttpExchange ex) throws IOException{
         if(!tokenOk(ex)) return tokenError();
-        RestoreRequest req = JsonIO.read(RestoreRequest.class, body(ex));
+        RestoreRequest req = SafeJson.read(RestoreRequest.class, body(ex));
 
         if(req == null || req.name == null || !validSnapshotName(req.name)){
             return "{\"ok\":false,\"error\":\"Некорректное имя снимка.\"}";
@@ -871,10 +873,10 @@ public class Coordinator{
             String key = readHomeSector();
             if(key == null) key = homeSector;
 
-            SectorRunner next = new SectorRunner(config.campaign, key);
+            SectorRunner next = new SectorRunner(config.campaign, key, true);
             if(!next.load()){
                 Log.warn("[mp-sectors] restored home @ has no base, regenerating it", key);
-                next = new SectorRunner(config.campaign, key);
+                next = new SectorRunner(config.campaign, key, true);
                 if(!next.load()){
                     Log.err("[mp-sectors] could not load the restored home @", key);
                     return;
@@ -1168,7 +1170,7 @@ public class Coordinator{
         if(historyFile == null || !historyFile.exists()) return;
 
         try{
-            HistoryList list = JsonIO.read(HistoryList.class, historyFile.readString());
+            HistoryList list = SafeJson.read(HistoryList.class, historyFile.readString());
             if(list == null || list.events == null) return;
 
             for(HistoryEvent event : list.events){
@@ -1203,7 +1205,7 @@ public class Coordinator{
             try{
                 HistoryList list = new HistoryList();
                 list.events = history.toArray(new HistoryEvent[0]);
-                SectorRunner.writeAtomic(historyFile, JsonIO.write(list));
+                SectorRunner.writeAtomic(historyFile, SafeJson.write(list));
             }catch(Throwable t){
                 Log.err("[mp-sectors] could not write history.json", t);
             }
@@ -1237,7 +1239,7 @@ public class Coordinator{
         if("POST".equalsIgnoreCase(ex.getRequestMethod())){
             //only the coordinator's own sector processes relay history, always over loopback
             if(!isLoopback(ex)) return "{\"ok\":false,\"error\":\"Недостаточно прав.\"}";
-            HistoryEvent req = JsonIO.read(HistoryEvent.class, body(ex));
+            HistoryEvent req = SafeJson.read(HistoryEvent.class, body(ex));
             if(req == null || req.type == null || !req.type.matches("lost|capture|land|attack|defend|snapshot|restore|home|pads|note")){
                 return "{\"ok\":false}";
             }
@@ -1272,7 +1274,7 @@ public class Coordinator{
 
     private String noteJson(HttpExchange ex) throws IOException{
         if(!tokenOk(ex)) return tokenError();
-        NoteRequest req = JsonIO.read(NoteRequest.class, body(ex));
+        NoteRequest req = SafeJson.read(NoteRequest.class, body(ex));
         if(req == null || !Moderators.isModerator(req.player)){
             return "{\"ok\":false,\"error\":\"Заметки доступны только модераторам.\"}";
         }
@@ -1298,7 +1300,7 @@ public class Coordinator{
     /** Moderator controls: pause/speed, stop a sector, kick a player, manage moderators, read logs. */
     private String adminJson(HttpExchange ex) throws IOException{
         if(!tokenOk(ex)) return tokenError();
-        AdminRequest req = JsonIO.read(AdminRequest.class, body(ex));
+        AdminRequest req = SafeJson.read(AdminRequest.class, body(ex));
 
         if(req == null || !Moderators.isModerator(req.player)){
             return "{\"ok\":false,\"error\":\"Действие доступно только модераторам кампании.\"}";
@@ -1509,7 +1511,7 @@ public class Coordinator{
         if("POST".equalsIgnoreCase(ex.getRequestMethod())){
             //only the coordinator's own sector processes relay chat, always over loopback
             if(!isLoopback(ex)) return "{\"ok\":false,\"error\":\"Недостаточно прав.\"}";
-            ChatPost req = JsonIO.read(ChatPost.class, body(ex));
+            ChatPost req = SafeJson.read(ChatPost.class, body(ex));
             if(req == null || req.message == null || req.message.isBlank()) return "{\"ok\":false}";
 
             //the client input is already limited, but direct requests are not
@@ -1650,7 +1652,7 @@ public class Coordinator{
             if(chatFile == null || !chatFile.exists()) return;
 
             try{
-                ChatMessage[] stored = JsonIO.read(ChatMessage[].class, chatFile.readString());
+                ChatMessage[] stored = SafeJson.read(ChatMessage[].class, chatFile.readString());
                 if(stored != null){
                     for(ChatMessage message : stored){
                         if(message == null || message.message == null || message.message.isEmpty()) continue;
@@ -2075,7 +2077,7 @@ public class Coordinator{
             if(startKey != null){
                 Home start = new Home();
                 start.sector = startKey;
-                SectorRunner.writeAtomic(tmp.child("home.json"), JsonIO.write(start));
+                SectorRunner.writeAtomic(tmp.child("home.json"), SafeJson.write(start));
             }else{
                 copyIfExists(campaign.child("home.json"), tmp.child("home.json"));
             }
@@ -2308,7 +2310,7 @@ public class Coordinator{
                 sector.info.waves = true;
                 sector.info.winWave = endlessWave;
                 sector.info.prepare(sector);
-                SectorRunner.writeAtomic(home.campaignInfo, JsonIO.write(sector.info));
+                SectorRunner.writeAtomic(home.campaignInfo, SafeJson.write(sector.info));
             });
             Log.info("[mp-sectors] start sector @ is endless", homeSector);
         }catch(Throwable t){
@@ -2593,9 +2595,11 @@ public class Coordinator{
 
                 if(info != null){
                     try{
-                        json.append(",\"info\":\"").append(esc(JsonIO.write(info))).append('"');
+                        String infoJson = esc(SafeJson.write(info));
+                        json.append(",\"info\":\"").append(infoJson).append('"');
                     }catch(Throwable t){
-                        //one bad sector must not break the whole map
+                        //one bad sector must not break the whole map (and never leave a half-written
+                        //"info":" field behind)
                         Log.err("[mp-sectors] could not serialize sector info for @", key, t);
                     }
                 }
@@ -2609,7 +2613,7 @@ public class Coordinator{
 
     private String landJson(HttpExchange ex) throws IOException{
         if(!tokenOk(ex)) return tokenError();
-        LandRequest req = JsonIO.read(LandRequest.class, body(ex));
+        LandRequest req = SafeJson.read(LandRequest.class, body(ex));
         LandResponse out = new LandResponse();
 
         if(req == null){
@@ -3018,7 +3022,7 @@ public class Coordinator{
         while(System.currentTimeMillis() < deadline){
             if(file.exists()){
                 try{
-                    RequestResult out = JsonIO.read(RequestResult.class, file.readString());
+                    RequestResult out = SafeJson.read(RequestResult.class, file.readString());
                     file.delete();
                     return out;
                 }catch(Throwable t){
@@ -3180,7 +3184,7 @@ public class Coordinator{
 
     private String homeJson(HttpExchange ex) throws IOException{
         if(!tokenOk(ex)) return tokenError();
-        LandRequest req = JsonIO.read(LandRequest.class, body(ex));
+        LandRequest req = SafeJson.read(LandRequest.class, body(ex));
         if(req == null) return "{\"ok\":false,\"error\":\"Некорректный запрос.\"}";
         Sector sector = sector(req.planet, req.id);
         if(sector == null) return "{\"ok\":false,\"error\":\"Нет такого сектора.\"}";
@@ -3201,7 +3205,7 @@ public class Coordinator{
         SectorInfo info = null;
         if(infoFile.exists()){
             try{
-                info = JsonIO.read(SectorInfo.class, infoFile.readString());
+                info = SafeJson.read(SectorInfo.class, infoFile.readString());
             }catch(Throwable ignored){
             }
         }
@@ -3224,7 +3228,7 @@ public class Coordinator{
     /** Points every sector's launch pads at one destination sector. */
     private String padsJson(HttpExchange ex) throws IOException{
         if(!tokenOk(ex)) return tokenError();
-        LandRequest req = JsonIO.read(LandRequest.class, body(ex));
+        LandRequest req = SafeJson.read(LandRequest.class, body(ex));
         if(req == null) return "{\"ok\":false,\"error\":\"Некорректный запрос.\"}";
         Sector sector = sector(req.planet, req.id);
         if(sector == null) return "{\"ok\":false,\"error\":\"Нет такого сектора.\"}";
@@ -3242,10 +3246,10 @@ public class Coordinator{
                 //launch pads only work inside one planet
                 if(!file.nameWithoutExtension().startsWith(req.planet + "-")) continue;
                 try{
-                    SectorInfo info = JsonIO.read(SectorInfo.class, file.readString());
+                    SectorInfo info = SafeJson.read(SectorInfo.class, file.readString());
                     if(info == null) continue;
                     info.destination = sector;
-                    SectorRunner.writeAtomic(file, JsonIO.write(info));
+                    SectorRunner.writeAtomic(file, SafeJson.write(info));
                     updated[0]++;
                 }catch(Throwable t){
                     Log.err("[mp-sectors] could not update launch destination in @", file.name());
@@ -3469,7 +3473,7 @@ public class Coordinator{
             Fi infoFile = campaign.child("info").child(key + ".json");
             if(infoFile.exists()){
                 try{
-                    SectorInfo existing = JsonIO.read(SectorInfo.class, infoFile.readString());
+                    SectorInfo existing = SafeJson.read(SectorInfo.class, infoFile.readString());
                     //a neutral placeholder from verifyCampaign() is not real metadata: a save
                     //copied in later must get its info imported instead of staying unowned
                     boolean placeholder = existing == null
@@ -3495,7 +3499,7 @@ public class Coordinator{
 
             SectorInfo info = planet.sectors.get(id).info;
             infoFile.parent().mkdirs();
-            SectorRunner.writeAtomic(infoFile, JsonIO.write(info));
+            SectorRunner.writeAtomic(infoFile, SafeJson.write(info));
             Log.info("[mp-sectors] imported sector info for @ (core=@)", key, info.hasCore);
         }
     }
@@ -3529,7 +3533,7 @@ public class Coordinator{
                 SectorInfo info = null;
                 if(file.exists()){
                     try{
-                        info = JsonIO.read(SectorInfo.class, file.readString());
+                        info = SafeJson.read(SectorInfo.class, file.readString());
                     }catch(Throwable t){
                         Log.err("[mp-sectors] could not read sector info for @", key, t);
                     }
@@ -3553,7 +3557,7 @@ public class Coordinator{
                     //(and rebuild this info) instead of regenerating the imported base
                     info.wave = 0;
                     try{
-                        SectorRunner.writeAtomic(file, JsonIO.write(info));
+                        SectorRunner.writeAtomic(file, SafeJson.write(info));
                         repaired++;
                     }catch(Throwable t){
                         Log.err("[mp-sectors] could not create sector info for @", key, t);
@@ -3571,7 +3575,7 @@ public class Coordinator{
                         info.attack = false;
                         info.items.clear();
                         try{
-                            SectorRunner.writeAtomic(file, JsonIO.write(info));
+                            SectorRunner.writeAtomic(file, SafeJson.write(info));
                             repaired++;
                         }catch(Throwable t){
                             Log.err("[mp-sectors] could not repair sector info for @", key, t);
@@ -3603,7 +3607,7 @@ public class Coordinator{
             SectorInfo info = null;
             if(infoFile.exists()){
                 try{
-                    info = JsonIO.read(SectorInfo.class, infoFile.readString());
+                    info = SafeJson.read(SectorInfo.class, infoFile.readString());
                 }catch(Throwable ignored){
                 }
             }
@@ -3786,7 +3790,7 @@ public class Coordinator{
     private String readHomeSector(){
         if(homeFile.exists()){
             try{
-                Home h = JsonIO.read(Home.class, homeFile.readString());
+                Home h = SafeJson.read(Home.class, homeFile.readString());
                 if(h != null && h.sector != null && !h.sector.isEmpty()){
                     if(validSectorKey(h.sector)){
                         //home.json is authoritative, but a chosen sector without a save is a
@@ -3831,7 +3835,7 @@ public class Coordinator{
         homeFile.parent().mkdirs();
         Home h = new Home();
         h.sector = key;
-        SectorRunner.writeAtomic(homeFile, JsonIO.write(h));
+        SectorRunner.writeAtomic(homeFile, SafeJson.write(h));
     }
 
     private void switchHome(String key){
@@ -3848,7 +3852,7 @@ public class Coordinator{
         Log.info("[mp-sectors] switching home sector @ -> @", homeSector, key);
         if(home != null && home.loaded) home.save();
 
-        SectorRunner next = new SectorRunner(config.campaign, key);
+        SectorRunner next = new SectorRunner(config.campaign, key, true);
         if(!next.load()){
             Log.err("[mp-sectors] could not switch home to @", key);
 
@@ -3858,7 +3862,7 @@ public class Coordinator{
                 writeHome(previous);
                 if(home != null) home.loaded = false;
 
-                SectorRunner back = new SectorRunner(config.campaign, previous);
+                SectorRunner back = new SectorRunner(config.campaign, previous, true);
                 if(back.load()){
                     home = back;
                     homeSector = previous;

@@ -1,7 +1,7 @@
 # Builds a distributable zip: server, mods, scripts and docs.
 # Run the three build scripts first (or let the launcher build the server mod).
 param(
-    [string]$Version = "2.6.1"
+    [string]$Version = "2.6.2"
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,6 +38,8 @@ Copy-Item (Join-Path $root "fetch.ps1") $stage
 Copy-Item (Join-Path $root "build.ps1") $stage
 Copy-Item (Join-Path $root "test-admin.ps1") $stage
 Copy-Item (Join-Path $root "test-fresh.ps1") $stage
+Copy-Item (Join-Path $root "test-campaign.ps1") $stage
+Copy-Item (Join-Path $root "test-instance-capture.ps1") $stage
 Copy-Item (Join-Path $root "mod.hjson") $stage
 Copy-Item (Join-Path $root "README.md") $stage
 Copy-Item (Join-Path $root "README.ru.md") $stage

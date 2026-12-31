@@ -26,7 +26,6 @@ import mindustry.game.EventType.WorldLoadEvent;
 import mindustry.gen.Call;
 import mindustry.gen.Groups;
 import mindustry.gen.Player;
-import mindustry.io.JsonIO;
 import mindustry.mod.Mod;
 import mindustry.net.Packets.KickReason;
 import mindustry.server.ServerControl;
@@ -83,10 +82,10 @@ public class MpSectorsMod extends Mod{
         Events.on(UnlockEvent.class, e -> {
             if(e.content == null) return;
 
-            //items/liquids are unlocked by core contents, buildings and old saves; they are not
-            //research. The research UI writes them explicitly through ResearchServer.
-            if(e.content instanceof mindustry.type.Item || e.content instanceof mindustry.type.Liquid) return;
-
+            //raw items and liquids are campaign research nodes too (the "produce X" nodes):
+            //Building.produced/dumpLiquid and the core-item scan unlock them, so persist them
+            //like any other unlock. During SaveIO.load the write is suppressed, which keeps
+            //resources from an imported/old save out of this campaign's tech tree.
             //the campaign save writes state.rules.researched, not the global content flag
             if(Vars.state != null && Vars.state.rules != null){
                 Vars.state.rules.researched.add(e.content);
@@ -809,7 +808,7 @@ public class MpSectorsMod extends Mod{
         Fi coordFile = Vars.dataDirectory.child("mp-coordinator.json");
         if(coordFile.exists()){
             try{
-                Coordinator.Config config = JsonIO.read(Coordinator.Config.class, coordFile.readString());
+                Coordinator.Config config = SafeJson.read(Coordinator.Config.class, coordFile.readString());
                 if(config != null){
                     coordinator = new Coordinator(config);
                     chatPort = config.httpPort;
@@ -861,26 +860,53 @@ public class MpSectorsMod extends Mod{
             if(runner == null || !runner.loaded) return;
 
             if(won){
-                Log.info("[mp-sectors] sector @ captured, saving and stopping", runner.sectorName);
-                runner.save();
-                runner.markCaptured();
-                runner.loaded = false;
-                Relay.history(chatPort, "capture", runner.sectorName, "", "Сектор захвачен");
+                instanceCaptured();
             }else{
                 Log.info("[mp-sectors] sector @ lost, saving and stopping", runner.sectorName);
                 runner.save();
                 runner.markLost();
                 runner.loaded = false;
                 Relay.history(chatPort, "lost", runner.sectorName, "", "Сектор потерян");
-            }
-            if(instanceMode){
-                try{
-                    Core.files.local("exit.reason").writeString("gameover");
-                }catch(Throwable ignored){
-                }
-                Core.app.exit();
+                exitInstance();
             }
         };
+
+        //a won campaign sector fires SectorCaptureEvent, not GameOverEvent (Logic.sectorCapture);
+        //without this listener a captured instance stayed up for the idle timeout and kept occupying
+        //one of the maxSectors slots while the players moved on, and a non-start home was never
+        //reloaded/saved as captured
+        Events.on(mindustry.game.EventType.SectorCaptureEvent.class, e -> {
+            if(e == null || e.sector == null || Vars.state == null || Vars.state.rules == null
+                || e.sector != Vars.state.rules.sector) return;
+
+            if(coordinator != null){
+                coordinator.homeCaptured();
+            }else{
+                instanceCaptured();
+            }
+        });
+    }
+
+    /** A campaign sector instance was won: save, mark captured and stop it at once. */
+    private void instanceCaptured(){
+        if(runner == null || !runner.loaded) return;
+
+        Log.info("[mp-sectors] sector @ captured, saving and stopping", runner.sectorName);
+        runner.save();
+        runner.markCaptured();
+        runner.loaded = false;
+        Relay.history(chatPort, "capture", runner.sectorName, "", "Сектор захвачен");
+        exitInstance();
+    }
+
+    private void exitInstance(){
+        if(instanceMode){
+            try{
+                Core.files.local("exit.reason").writeString("gameover");
+            }catch(Throwable ignored){
+            }
+            Core.app.exit();
+        }
     }
 
     private void startInstance(){
@@ -895,7 +921,7 @@ public class MpSectorsMod extends Mod{
         }
 
         try{
-            instanceConfig = JsonIO.read(Coordinator.InstanceConfig.class, file.readString());
+            instanceConfig = SafeJson.read(Coordinator.InstanceConfig.class, file.readString());
             if(instanceConfig == null || instanceConfig.campaign == null || instanceConfig.campaign.isEmpty() || instanceConfig.sector == null){
                 Log.err("[mp-sectors] invalid mp-sectors.json");
                 return;
@@ -1014,6 +1040,10 @@ public class MpSectorsMod extends Mod{
 
         if(!runner.loaded) return;
 
+        //vanilla's Control.update unlocks every item present in the core; Vars.control is null on
+        //a dedicated server, so a loaded campaign sector has to do it itself
+        runner.unlockCoreItems();
+
         //the coordinator only checks the home, so an instance of the start sector would never be
         //marked captured and the rest of the tech tree would stay locked forever
         runner.checkCapture();
@@ -1060,7 +1090,7 @@ public class MpSectorsMod extends Mod{
 
         String[] names;
         try{
-            names = JsonIO.read(String[].class, file.readString());
+            names = SafeJson.read(String[].class, file.readString());
         }catch(Throwable t){
             return;
         }
@@ -1088,7 +1118,7 @@ public class MpSectorsMod extends Mod{
         lastPadsCheck = modified;
 
         try{
-            Coordinator.LandRequest req = JsonIO.read(Coordinator.LandRequest.class, file.readString());
+            Coordinator.LandRequest req = SafeJson.read(Coordinator.LandRequest.class, file.readString());
             Planet planet = Vars.content.getByName(ContentType.planet, req.planet);
             if(planet == null || req.id < 0 || req.id >= planet.sectors.size) return;
 
@@ -1128,7 +1158,7 @@ public class MpSectorsMod extends Mod{
                 String name = file.nameWithoutExtension();
 
                 if(name.startsWith("launch-")){
-                    Coordinator.LaunchDeduct req = JsonIO.read(Coordinator.LaunchDeduct.class, file.readString());
+                    Coordinator.LaunchDeduct req = SafeJson.read(Coordinator.LaunchDeduct.class, file.readString());
                     if(req == null || req.time <= 0 || now - req.time > 120_000L){
                         file.delete();
                     }else if(runner.sectorName.equals(req.sector)){
@@ -1137,7 +1167,7 @@ public class MpSectorsMod extends Mod{
                         file.delete();
                     }
                 }else if(name.startsWith("accelerator-")){
-                    Coordinator.AcceleratorRequest req = JsonIO.read(Coordinator.AcceleratorRequest.class, file.readString());
+                    Coordinator.AcceleratorRequest req = SafeJson.read(Coordinator.AcceleratorRequest.class, file.readString());
                     if(req == null || req.time <= 0 || now - req.time > 120_000L){
                         file.delete();
                     }else if(runner.sectorName.equals(req.sector)){
@@ -1147,7 +1177,7 @@ public class MpSectorsMod extends Mod{
                         file.delete();
                     }
                 }else if(name.startsWith("cargo-")){
-                    Coordinator.CargoRequest req = JsonIO.read(Coordinator.CargoRequest.class, file.readString());
+                    Coordinator.CargoRequest req = SafeJson.read(Coordinator.CargoRequest.class, file.readString());
                     if(req == null || req.time <= 0 || now - req.time > 120_000L){
                         file.delete();
                     }else if(runner.sectorName.equals(req.sector)){
@@ -1155,7 +1185,7 @@ public class MpSectorsMod extends Mod{
                         file.delete();
                     }
                 }else if(name.startsWith("command-")){
-                    Coordinator.CommandRequest req = JsonIO.read(Coordinator.CommandRequest.class, file.readString());
+                    Coordinator.CommandRequest req = SafeJson.read(Coordinator.CommandRequest.class, file.readString());
                     if(req == null || req.time <= 0 || now - req.time > 120_000L){
                         file.delete();
                     }else if(runner.sectorName.equals(req.sector)){
@@ -1186,7 +1216,7 @@ public class MpSectorsMod extends Mod{
             Coordinator.RequestResult out = new Coordinator.RequestResult();
             out.ok = ok;
             out.cargo = cargo == null ? "" : cargo;
-            SectorRunner.writeAtomic(dir.child("result-" + kind + "-" + id + ".json"), JsonIO.write(out));
+            SectorRunner.writeAtomic(dir.child("result-" + kind + "-" + id + ".json"), SafeJson.write(out));
         }catch(Throwable t){
             Log.err("[mp-sectors] could not write @ result", kind, t);
         }

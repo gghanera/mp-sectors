@@ -17,11 +17,10 @@ import mindustry.game.EventType.RulesLoadEvent;
 import mindustry.game.Schematic;
 import mindustry.game.Schematics;
 import mindustry.game.SectorInfo;
-import mindustry.io.JsonIO;
-import mindustry.io.SaveIO;
 import mindustry.io.SaveMeta;
 import mindustry.type.Item;
 import mindustry.type.ItemSeq;
+import mindustry.type.Liquid;
 import mindustry.type.Planet;
 import mindustry.type.Sector;
 import mindustry.world.Tile;
@@ -49,16 +48,25 @@ public class SectorRunner{
 
     public final String sectorName, planetName;
     public final int sectorId;
+    /** True only for the coordinator's home runner, never for sector instances. */
+    public final boolean coordinatorHome;
     public final Fi campaignSave, campaignInfo, unlocksFile, localSave;
 
     public volatile boolean loaded;
     public String loadout = "", resources = "";
     /** While a save is being loaded, its research must not be written back to the campaign file. */
     public static volatile boolean suppressUnlockWrites;
+    /** Core item counts already present when the sector finished loading. */
+    private int[] coreBaseline = new int[0];
     private float lastImportTotal;
 
     public SectorRunner(String campaignPath, String sector){
+        this(campaignPath, sector, false);
+    }
+
+    public SectorRunner(String campaignPath, String sector, boolean coordinatorHome){
         this.sectorName = sector;
+        this.coordinatorHome = coordinatorHome;
 
         int split = sector.lastIndexOf('-');
         if(split <= 0 || split == sector.length() - 1) throw new IllegalArgumentException("Bad sector name: " + sector);
@@ -94,6 +102,7 @@ public class SectorRunner{
 
         try{
             boolean hasSave = campaignSave.exists();
+            boolean hadUnlocks = unlocksFile.exists();
 
             //Campaign metadata is loaded BEFORE the save: it is the only home of the core cargo
             //(Building.write does not persist it), and the load path applies it once the save is
@@ -101,7 +110,7 @@ public class SectorRunner{
             boolean infoUsable = false;
             if(campaignInfo.exists()){
                 try{
-                    SectorInfo parsed = JsonIO.read(SectorInfo.class, campaignInfo.readString());
+                    SectorInfo parsed = SafeJson.read(SectorInfo.class, campaignInfo.readString());
                     //a neutral placeholder from verifyCampaign() must not overwrite the live
                     //world's wave rules; treat it as missing and recover from the save instead
                     if(parsed != null && (parsed.hasCore || parsed.wave != 0)){
@@ -184,7 +193,7 @@ public class SectorRunner{
                 //apply the loadout chosen by the client before the map generator places the core
                 applyLaunchLoadout();
 
-                Vars.world.loadSector(sector);
+                SafeJson.loadSector(sector);
                 Vars.state.rules.sector = sector;
                 Vars.logic.play();
 
@@ -202,7 +211,7 @@ public class SectorRunner{
                     if(carried > 0) Log.info("[mp-sectors] carried @ plans into regenerated sector @", carried, sectorName);
                 }
 
-                SaveIO.save(localSave);
+                SafeJson.save(localSave);
 
                 //publish the generated save and its info as one unit: a snapshot must not catch
                 //a new save next to the old (or missing) metadata
@@ -214,7 +223,7 @@ public class SectorRunner{
                     //SaveIO updated sector.info from the freshly placed core; publish it so the map
                     //immediately knows this sector has a base again
                     campaignInfo.parent().mkdirs();
-                    writeAtomic(campaignInfo, JsonIO.write(sector.info));
+                    writeAtomic(campaignInfo, SafeJson.write(sector.info));
                 });
                 Log.info("[mp-sectors] generated a new sector @", sectorName);
             }
@@ -259,7 +268,7 @@ public class SectorRunner{
                     try{
                         sector.info.prepare(sector);
                         campaignInfo.parent().mkdirs();
-                        writeAtomic(campaignInfo, JsonIO.write(sector.info));
+                        writeAtomic(campaignInfo, SafeJson.write(sector.info));
                     }catch(Throwable t){
                         Log.err("[mp-sectors] could not refresh sector info for @", sectorName, t);
                     }
@@ -281,6 +290,25 @@ public class SectorRunner{
 
             refreshImportRates();
             applyUnlocks();
+
+            //0.7.10 and older unlocked produced items/liquids in settings.bin but dropped their
+            //UnlockEvent. A campaign-level marker keeps the one-time repair to the coordinator's
+            //own home process (instances are reused across companies/restores and their settings
+            //flags must never be trusted as campaign state).
+            if(hadUnlocks && coordinatorHome && !legacyMigrationMarker().exists()){
+                migrateLegacyResourceUnlocks();
+                try{
+                    writeAtomic(legacyMigrationMarker(), "1");
+                }catch(Throwable t){
+                    Log.err("[mp-sectors] could not write the resource migration marker", t);
+                }
+            }
+            //process-local settings flags are not campaign state: clear stale raw-resource flags
+            //in every process (a new company, a restored snapshot or a reused instance directory)
+            relockResourcesTo(unlocksFile);
+            //saved stock (especially from an imported/old save) is not newly produced: only items
+            //that grow after this point are scanned as produced by unlockCoreItems()
+            snapshotCoreItems();
             loaded = true;
             return true;
         }catch(Throwable t){
@@ -356,13 +384,13 @@ public class SectorRunner{
      * wave rules) over the save. The caller applies the info itself once it knows the save is valid.
      */
     private static void loadSave(Sector sector, Fi file){
-        SaveIO.load(file, new SectorLoadContext(Vars.world.context, sector));
+        SafeJson.load(file, new SectorLoadContext(Vars.world.context, sector));
     }
 
     /** @return the save header, or null when it cannot be read. */
     private static @Nullable SaveMeta readMeta(Fi file){
         try{
-            return SaveIO.getMeta(file);
+            return SafeJson.getMeta(file);
         }catch(Throwable t){
             Log.err("[mp-sectors] could not read the save header of @", file.name(), t);
             return null;
@@ -436,6 +464,78 @@ public class SectorRunner{
             }catch(Throwable t){
                 Log.err("[mp-sectors] could not read launch resources", t);
             }
+        }
+    }
+
+    /** Records the loaded core stock so only later deposits count as produced items. */
+    private void snapshotCoreItems(){
+        int size = Vars.content.items().size;
+        if(coreBaseline.length != size) coreBaseline = new int[size];
+        var core = (Vars.state != null && Vars.state.rules != null) ? Vars.state.rules.defaultTeam.core() : null;
+        for(Item item : Vars.content.items()){
+            coreBaseline[item.id] = core == null ? 0 : core.items.get(item);
+        }
+    }
+
+    /** One-time per campaign folder; travels with snapshots and archived companies. */
+    private Fi legacyMigrationMarker(){
+        return unlocksFile.parent().child(".resource-unlocks-migrated");
+    }
+
+    /**
+     * Upgraded campaigns already have these flags in settings.bin, but the old UnlockEvent handler
+     * dropped items/liquids. Add them to rules.researched and unlocks.json so clients see them.
+     */
+    private void migrateLegacyResourceUnlocks(){
+        if(Vars.state == null || Vars.state.rules == null) return;
+        for(Item item : Vars.content.items()){
+            if(!item.alwaysUnlocked && item.unlockedHost() && !Vars.state.rules.researched.contains(item)){
+                persistResourceUnlock(item);
+            }
+        }
+        for(Liquid liquid : Vars.content.liquids()){
+            if(!liquid.alwaysUnlocked && liquid.unlockedHost() && !Vars.state.rules.researched.contains(liquid)){
+                persistResourceUnlock(liquid);
+            }
+        }
+    }
+
+    /** Adds the raw-resource node to this campaign, independent of process-local unlock flags. */
+    private void persistResourceUnlock(UnlockableContent content){
+        if(content == null) return;
+        if(Vars.state != null && Vars.state.rules != null){
+            Vars.state.rules.researched.add(content);
+        }
+        if(!content.unlockedHost()) content.unlock();
+        addUnlock(unlocksFile, content.name);
+    }
+
+    /**
+     * Mirrors vanilla Control.update on a dedicated server: an item deposited into the campaign
+     * core counts as produced and opens its raw-resource tech node. Campaign membership comes from
+     * unlocks.json, never from the process-local unlockedHost() flag or old-save resources kept in
+     * rules.researched, so launch cargo and legacy production are persisted too; the baseline keeps
+     * saved/imported stock from being treated as newly produced.
+     */
+    public void unlockCoreItems(){
+        if(Vars.state == null || Vars.state.rules == null || !Vars.state.isCampaign()) return;
+        var core = Vars.state.rules.defaultTeam.core();
+        if(core == null) return;
+
+        int size = Vars.content.items().size;
+        if(coreBaseline.length != size) coreBaseline = new int[size];
+
+        ObjectSet<String> names = null;
+        for(Item item : Vars.content.items()){
+            int count = core.items.get(item);
+            if(!item.alwaysUnlocked && count > coreBaseline[item.id]){
+                if(names == null) names = readUnlocks(unlocksFile);
+                if(!names.contains(item.name)){
+                    persistResourceUnlock(item);
+                    names.add(item.name);
+                }
+            }
+            coreBaseline[item.id] = count;
         }
     }
 
@@ -552,7 +652,7 @@ public class SectorRunner{
                 if(key.equals(sectorName)) continue;
 
                 try{
-                    SectorInfo info = JsonIO.read(SectorInfo.class, file.readString());
+                    SectorInfo info = SafeJson.read(SectorInfo.class, file.readString());
                     if(info == null || !info.hasCore || info.waves || info.attack || info.destination == null || !info.anyExports()) continue;
                     if(!(info.destination.planet.name + "-" + info.destination.id).equals(sectorName)) continue;
 
@@ -582,7 +682,7 @@ public class SectorRunner{
         withCampaignLock(campaignInfo.parent().parent(), () -> {
             try{
                 campaignInfo.parent().mkdirs();
-                writeAtomic(campaignInfo, JsonIO.write(sector.info));
+                writeAtomic(campaignInfo, SafeJson.write(sector.info));
             }catch(Throwable t){
                 Log.err("[mp-sectors] could not update sector info for @", sectorName, t);
             }
@@ -601,7 +701,7 @@ public class SectorRunner{
         withCampaignLock(campaignInfo.parent().parent(), () -> {
             try{
                 campaignInfo.parent().mkdirs();
-                writeAtomic(campaignInfo, JsonIO.write(sector.info));
+                writeAtomic(campaignInfo, SafeJson.write(sector.info));
             }catch(Throwable t){
                 Log.err("[mp-sectors] could not mark sector @ as captured", sectorName, t);
             }
@@ -636,7 +736,7 @@ public class SectorRunner{
         withCampaignLock(campaignInfo.parent().parent(), () -> {
             try{
                 campaignInfo.parent().mkdirs();
-                writeAtomic(campaignInfo, JsonIO.write(sector.info));
+                writeAtomic(campaignInfo, SafeJson.write(sector.info));
             }catch(Throwable t){
                 Log.err("[mp-sectors] could not mark start sector @ as captured", sectorName, t);
             }
@@ -656,7 +756,7 @@ public class SectorRunner{
 
         try{
             //write the process-local save first; campaign files stay untouched until it is complete
-            SaveIO.save(localSave);
+            SafeJson.save(localSave);
 
             //the live core is authoritative: without prepare() the campaign info keeps the
             //items from the last load, so research/launch costs look unspent on the next load
@@ -666,7 +766,7 @@ public class SectorRunner{
                 try{
                     copy(localSave, campaignSave);
                     campaignInfo.parent().mkdirs();
-                    writeAtomic(campaignInfo, JsonIO.write(sector.info));
+                    writeAtomic(campaignInfo, SafeJson.write(sector.info));
                     Log.info("[mp-sectors] saved sector @.", sectorName);
                 }catch(Throwable t){
                     Log.err("[mp-sectors] save failed for @", sectorName, t);
@@ -688,7 +788,7 @@ public class SectorRunner{
 
         if(fileExists){
             try{
-                String[] stored = JsonIO.read(String[].class, unlocksFile.readString());
+                String[] stored = SafeJson.read(String[].class, unlocksFile.readString());
                 if(stored != null){
                     for(String name : stored){
                         if(name != null) names.add(name);
@@ -753,37 +853,57 @@ public class SectorRunner{
         relock(file, true);
     }
 
-    private static void relock(Fi file, boolean keepResources){
-        ObjectSet<String> names = new ObjectSet<>();
-
-        if(file != null && file.exists()){
-            try{
-                String[] stored = JsonIO.read(String[].class, file.readString());
-                if(stored != null){
-                    for(String name : stored){
-                        if(name != null) names.add(name);
-                    }
-                }
-            }catch(Throwable t){
-                Log.err("[mp-sectors] could not read unlocks.json for relock", t);
-            }
-        }
-
+    private static boolean ensureUnlockedAccess(){
+        if(unlockedField != null) return true;
         try{
-            if(unlockedField == null){
-                unlockedField = UnlockableContent.class.getDeclaredField("unlocked");
-                unlockedField.setAccessible(true);
-            }
+            unlockedField = UnlockableContent.class.getDeclaredField("unlocked");
+            unlockedField.setAccessible(true);
+            return true;
         }catch(Throwable t){
             Log.err("[mp-sectors] could not access the unlock flag; research will not be rolled back", t);
-            return;
+            return false;
         }
+    }
+
+    private static int lockResource(UnlockableContent u, ObjectSet<String> names){
+        if(u.alwaysUnlocked || names.contains(u.name)) return 0;
+        try{
+            if(u.unlocked()){
+                unlockedField.setBoolean(u, false);
+                Core.settings.put(u.name + "-unlocked", false);
+                return 1;
+            }
+        }catch(Throwable ignored){
+        }
+        return 0;
+    }
+
+    /**
+     * Clears process-local item/liquid flags that are not in this campaign's unlock file. Instance
+     * settings.bin files survive company switches and snapshot restores, so their old resource flags
+     * must not be trusted; non-resource tech was already relocked by applyUnlocks().
+     */
+    private static void relockResourcesTo(Fi file){
+        if(!ensureUnlockedAccess()) return;
+        ObjectSet<String> names = readUnlocks(file);
+        int locked = 0;
+        for(Item item : Vars.content.items()) locked += lockResource(item, names);
+        for(Liquid liquid : Vars.content.liquids()) locked += lockResource(liquid, names);
+        if(locked > 0){
+            Core.settings.forceSave();
+            Log.info("[mp-sectors] relocked @ stale raw-resource flags", locked);
+        }
+    }
+
+    private static void relock(Fi file, boolean keepResources){
+        ObjectSet<String> names = readUnlocks(file);
+        if(!ensureUnlockedAccess()) return;
 
         int locked = 0;
         for(ContentType type : ContentType.all){
             for(Content content : Vars.content.getBy(type)){
                 if(!(content instanceof UnlockableContent u) || u.alwaysUnlocked || names.contains(u.name)) continue;
-                if(keepResources && (u instanceof Item || u instanceof mindustry.type.Liquid)) continue;
+                if(keepResources && (u instanceof Item || u instanceof Liquid)) continue;
 
                 try{
                     if(u.unlocked()){
@@ -858,7 +978,7 @@ public class SectorRunner{
         if(file == null || !file.exists()) return names;
 
         try{
-            String[] stored = JsonIO.read(String[].class, file.readString());
+            String[] stored = SafeJson.read(String[].class, file.readString());
             if(stored != null){
                 for(String name : stored){
                     if(name != null) names.add(name);
@@ -977,14 +1097,32 @@ public class SectorRunner{
         java.nio.file.Path source = tmp.file().toPath();
         java.nio.file.Path target = to.file().toPath();
 
-        try{
-            java.nio.file.Files.move(source, target,
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            return;
-        }catch(Throwable ignored){
-            //fall back to the portable path below
+        //Windows refuses to replace a file another process/thread is reading for a moment
+        //(status.json is read every second, info/*.json by /sectors and autosave). A single failed
+        //attempt used to drop a save/status write; retry briefly before using the fallback.
+        Throwable atomicFailure = null;
+        for(int attempt = 0; attempt < 10; attempt++){
+            try{
+                java.nio.file.Files.move(source, target,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                return;
+            }catch(java.nio.file.AtomicMoveNotSupportedException | UnsupportedOperationException unsupported){
+                break;
+            }catch(java.io.IOException failed){
+                atomicFailure = failed;
+                if(attempt < 9){
+                    try{
+                        Thread.sleep(5L + attempt * 5L);
+                    }catch(InterruptedException e){
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
         }
+
+        //fall back to the portable path below
 
         try{
             java.nio.file.Path backup = null;
@@ -1008,6 +1146,7 @@ public class SectorRunner{
 
             if(backup != null) java.nio.file.Files.deleteIfExists(backup);
         }catch(java.io.IOException e){
+            if(atomicFailure != null) e.addSuppressed(atomicFailure);
             throw new RuntimeException(e);
         }
     }

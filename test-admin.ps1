@@ -29,7 +29,9 @@ function Admin($body){
 
 try{
     New-Item -ItemType Directory -Force (Join-Path $coordinator 'config\mods') | Out-Null
-    Copy-Item $Campaign (Join-Path $root 'campaign') -Recurse -Force
+    #a fresh clone has no campaign folder: let the coordinator bootstrap Ground Zero itself
+    if(Test-Path $Campaign){ Copy-Item $Campaign (Join-Path $root 'campaign') -Recurse -Force }
+    New-Item -ItemType Directory -Force (Join-Path $root 'campaign') | Out-Null
     Copy-Item $ModJar (Join-Path $coordinator 'config\mods\mp-sectors.jar') -Force
     if(-not (Test-Path $ClientJar)){ Fail "client mod not built: $ClientJar" }
     Copy-Item $ClientJar (Join-Path $coordinator 'config\mods\mp-campaign.jar') -Force
@@ -146,7 +148,16 @@ try{
 
     Write-Host 'PASS: admin endpoint checks' -ForegroundColor Green
 }finally{
-    if($proc -ne $null -and -not $proc.HasExited){ $proc.Kill() }
-    Start-Sleep -Seconds 2
-    Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+    if($proc -ne $null -and -not $proc.HasExited){
+        #Kill the whole tree: the Start-Process handle is the launcher, the JVM hosting ports
+        #8199/6699 can be its child; killing only the handle left an orphan and made the next run
+        #fail with "port already in use"
+        & taskkill /PID $proc.Id /T /F 2>$null | Out-Null
+        if(-not $proc.WaitForExit(5000)){ try{ $proc.Kill() }catch{} }
+    }
+    Start-Sleep -Seconds 1
+    for($i = 0; $i -lt 5 -and (Test-Path $root); $i++){
+        Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+        if(Test-Path $root){ Start-Sleep -Milliseconds 500 }
+    }
 }

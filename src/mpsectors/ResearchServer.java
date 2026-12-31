@@ -16,7 +16,6 @@ import mindustry.game.Objectives;
 import mindustry.game.Objectives.Objective;
 import mindustry.game.SectorInfo;
 import mindustry.gen.Player;
-import mindustry.io.JsonIO;
 import mindustry.type.Item;
 import mindustry.type.ItemStack;
 import mindustry.type.Planet;
@@ -94,14 +93,9 @@ public class ResearchServer{
             if(spent == null) return;
         }
 
+        //unlock() fires UnlockEvent; the mod handler adds the content to rules.researched and
+        //unlocks.json (items/liquids included), then broadcasts the stock researched packet
         content.unlock();
-        if(Vars.state.rules != null) Vars.state.rules.researched.add(content);
-
-        //items/liquids do not fire a persisted UnlockEvent (old saves unlock them implicitly),
-        //so the research action writes the campaign file itself
-        if(campaignPath != null){
-            SectorRunner.addUnlock(Core.files.absolute(campaignPath).child("unlocks.json"), content.name);
-        }
 
         reply(player, "[accent]Исследовано: [white]" + label(content)
             + (spent.isEmpty() ? "" : " [lightgray](потрачено: " + spent + ")"));
@@ -151,7 +145,7 @@ public class ResearchServer{
         if(!file.exists()) return null;
 
         try{
-            SectorInfo info = JsonIO.read(SectorInfo.class, file.readString());
+            SectorInfo info = SafeJson.read(SectorInfo.class, file.readString());
             return info != null && info.hasCore ? info : null;
         }catch(Throwable t){
             return null;
@@ -174,7 +168,7 @@ public class ResearchServer{
             if(!dir.child("sectors").child(name + ".msav").exists()) continue;
 
             try{
-                SectorInfo info = JsonIO.read(SectorInfo.class, file.readString());
+                SectorInfo info = SafeJson.read(SectorInfo.class, file.readString());
                 if(info != null && info.hasCore) return true;
             }catch(Throwable ignored){
             }
@@ -212,7 +206,7 @@ public class ResearchServer{
 
             SectorInfo info;
             try{
-                info = JsonIO.read(SectorInfo.class, file.readString());
+                info = SafeJson.read(SectorInfo.class, file.readString());
             }catch(Throwable t){
                 continue;
             }
@@ -246,7 +240,7 @@ public class ResearchServer{
         Fi shared = Core.files.absolute(campaignPath).child("running.json");
         if(shared.exists()){
             try{
-                String[] keys = JsonIO.read(String[].class, shared.readString());
+                String[] keys = SafeJson.read(String[].class, shared.readString());
                 if(keys != null){
                     for(String key : keys){
                         if(key != null && !key.isEmpty()) running.add(key);
@@ -379,7 +373,7 @@ public class ResearchServer{
         //write only the sector infos that actually changed
         for(Integer id : changed){
             Fi file = stock.files.get(id);
-            if(file != null) SectorRunner.writeAtomic(file, JsonIO.write(stock.infos.get(id)));
+            if(file != null) SectorRunner.writeAtomic(file, SafeJson.write(stock.infos.get(id)));
         }
 
         return String.join(", ", spent);

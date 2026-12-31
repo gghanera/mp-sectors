@@ -7,7 +7,6 @@ import arc.struct.ObjectMap;
 import arc.struct.Seq;
 import arc.util.Log;
 import mindustry.Vars;
-import mindustry.io.JsonIO;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -331,7 +330,7 @@ public class InstanceManager{
                 if(candidate < 0) break;
 
                 cfg.port = candidate;
-                SectorRunner.writeAtomic(cfgFile, JsonIO.write(cfg));
+                SectorRunner.writeAtomic(cfgFile, SafeJson.write(cfg));
 
                 //re-check right before the launch: the port may have been taken in the meantime
                 if(portOpen(candidate) || portBound(candidate)){
@@ -425,7 +424,8 @@ public class InstanceManager{
             killAndWait(process);
             return null;
         }catch(Throwable t){
-            Log.err("[mp-sectors] could not start instance @", sector, t);
+            Log.err("[mp-sectors] could not start instance @", sector);
+            Log.err(t);
             if(out != null){
                 synchronized(this){
                     instances.remove(out);
@@ -687,7 +687,7 @@ public class InstanceManager{
         if(!file.exists()) return null;
 
         try{
-            return JsonIO.read(Status.class, file.readString());
+            return SafeJson.read(Status.class, file.readString());
         }catch(Throwable t){
             return null;
         }
